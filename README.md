@@ -8,12 +8,34 @@ AntiScreenRecordX protects sensitive apps (messaging, banking, 2FA, crypto walle
 
 ## Architecture (4 Defense Layers)
 
-| Layer | Component | Privilege / Scope | What It Protects Against |
+| Layer | Component | Scope | Focus |
 | :--- | :--- | :--- | :--- |
-| **Layer 1** | **LSPosed / libxposed API 102** (`SystemServerTouchModule`) | `system_server` (`PRIORITY_HIGHEST`, `PROTECTIVE`) | `WindowState.isSecureLocked()` + `SurfaceControl.Transaction` (`eSecure`, `eSkipScreenshot`), dynamic IME protection, tapjacking/overlay blocking (`PRIVATE_FLAG_HIDE_NON_SYSTEM_OVERLAY_WINDOWS`), Recents snapshot blocking, Accessibility trojans (Push, Pull, A11y screenshot, ATS `dispatchGesture`), NotificationListener snooping, UID-verified Clipboard protection, `MediaProjection` + Android 14–16 `ContentRecordingController`, `VirtualDisplay` flag stripping, Assist/VoiceInteraction/ContentCapture & `CaptureArgs` sanitization. |
-| **Layer 2** | **SurfaceFlinger Native GOT/PLT Hook** (`libasrx_sf_hook.so`) | `surfaceflinger` (ARM64 ELF GOT/PLT + `DT_ANDROID_RELA`) | Intercepts `PermissionCache::checkCallingPermission` / `checkPermission` inside SurfaceFlinger to deny `READ_FRAME_BUFFER`, `CAPTURE_VIDEO_OUTPUT`, `CAPTURE_BLACKOUT_CONTENT`, and `CAPTURE_SECURE_VIDEO_OUTPUT` for ADB shell (`uid=2000`), root CLI tools (`uid=0`), and unauthorized apps. Scoped with dedicated SELinux type `asrx_data_file`. |
-| **Layer 3** | **Headless Root Watchdog & IPC** (`asrx_overlay_host` / `CaptureGuard`) | Root daemon (`app_process64`) | Linux Netlink Process Connector (`PROC_EVENT_EXEC`/`COMM`) + `/proc` fallback neutralizing `screencap`, `screenrecord`, `scrcpy-server`, `minicap`, and `uiautomator`; `TracerPid` monitoring; automatic SurfaceFlinger re-injection on restart; `SO_PEERCRED`-authenticated abstract Unix socket IPC. |
-| **Layer 4** | **KernelPatch Module (Optional)** (`asrx_kpm.kpm`) | Linux Kernel (GKI 5.10–6.6+, AArch64) | Synchronous 0 ms LSM hooks for **APatch / SukiSU-Ultra / KernelSU-Next (KPM)**: `security_ptrace_access_check` (Anti-Ptrace/Frida), `security_task_kill` (full daemon signal protection), `security_file_open` (UID-verified `/dev/dri/card*`, `/dev/graphics/fb*`, `/proc/<daemon>/mem` block), `security_bprm_creds_from_file` (synchronous CLI & ADB `memfd:` exec block). Includes an automatic bootloop circuit-breaker. |
+| **Layer 1** | **LSPosed / libxposed API 102** | `system_server` | Window flags, Anti-Malware, MediaProjection & Assist |
+| **Layer 2** | **SurfaceFlinger Native Hook** | `surfaceflinger` | Compositor-level framebuffer & secure-layer permission denial |
+| **Layer 3** | **Headless Root Watchdog** | Root daemon | Real-time CLI capture neutralization & ptrace monitoring |
+| **Layer 4** | **KernelPatch Module (Opt-in)** | Linux Kernel (GKI) | Synchronous 0 ms LSM hooks (APatch / KSU-Next / SukiSU) |
+
+### Layer 1 — Framework (`system_server`, `PRIORITY_HIGHEST` / `PROTECTIVE`)
+- **Surface Protection:** Enforces `WindowState.isSecureLocked()` and `SurfaceControl.Transaction` flags (`eSecure`, `eSkipScreenshot`), dynamic keyboard (IME) protection, and tapjacking/overlay blocking (`PRIVATE_FLAG_HIDE_NON_SYSTEM_OVERLAY_WINDOWS`).
+- **Anti-Spyware & Anti-Trojan:** Blocks Recents snapshots, Accessibility trojans (Push, Pull, A11y screenshots, ATS `dispatchGesture`), NotificationListener snooping, and UID-verified cross-app Clipboard leaks.
+- **Screen Capture & AI Blocking:** Hardens `MediaProjection`, Android 14–16 `ContentRecordingController`, `VirtualDisplay` flags, Assist/VoiceInteraction/ContentCapture, and `CaptureArgs` sanitization.
+
+### Layer 2 — SurfaceFlinger Native GOT/PLT Hook (`libasrx_sf_hook.so`)
+- ARM64 ELF GOT/PLT & `DT_ANDROID_RELA` hook running directly inside `surfaceflinger`.
+- Intercepts `PermissionCache::checkCallingPermission` and `checkPermission` to deny `READ_FRAME_BUFFER`, `CAPTURE_VIDEO_OUTPUT`, `CAPTURE_BLACKOUT_CONTENT`, and `CAPTURE_SECURE_VIDEO_OUTPUT` for ADB shell (`uid=2000`), root CLI tools (`uid=0`), and unauthorized apps.
+- Isolated via a dedicated SELinux file type (`asrx_data_file`).
+
+### Layer 3 — Headless Root Watchdog & IPC (`asrx_overlay_host` / `CaptureGuard`)
+- Monitors process launches via Linux Netlink Process Connector (`PROC_EVENT_EXEC` / `PROC_EVENT_COMM`) with `/proc` fallback to neutralize `screencap`, `screenrecord`, `scrcpy-server`, `minicap`, and `uiautomator`.
+- Monitors `TracerPid` on protected apps, automatically re-injects SurfaceFlinger hooks after restarts, and authenticates IPC via `SO_PEERCRED`.
+
+### Layer 4 — KernelPatch Module (`asrx_kpm.kpm`, Optional)
+- Synchronous 0 ms kernel LSM hooks for **APatch**, **SukiSU-Ultra**, and **KernelSU-Next (KPM)** on Android GKI 5.10–6.6+ (AArch64):
+  - `security_ptrace_access_check`: Blocks ptrace/Frida attach to protected app UIDs and the daemon.
+  - `security_task_kill`: Full external fatal/stop signal protection for `asrx_overlay_host`.
+  - `security_file_open`: Strictly UID-verified block on `/dev/dri/card*`, `/dev/graphics/fb*`, and `/proc/<daemon>/mem`.
+  - `security_bprm_creds_from_file`: Synchronous exec block for CLI capture tools and ADB shell `memfd:` execution.
+- Includes an automatic bootloop circuit-breaker (`kpm_boot_guard`).
 
 ---
 
@@ -47,6 +69,12 @@ AntiScreenRecordX protects sensitive apps (messaging, banking, 2FA, crypto walle
 4. Open **AntiScreenRecordX**, grant Root access, and tap **Install Module** inside the **Magisk Module & Terminal** card (or flash `AntiScreenRecordX-magisk-release-<version>.zip` manually in Magisk/KSU/APatch).
 5. **Reboot** your device.
 6. Select the apps you want to protect and configure the desired Anti-Malware Hardening toggles.
+
+---
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the full release history and security fixes.
 
 ---
 
