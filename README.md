@@ -39,6 +39,19 @@ AntiScreenRecordX protects sensitive apps (messaging, banking, 2FA, crypto walle
 
 ---
 
+## Role of the Magisk / KernelSU / APatch Module
+
+While **LSPosed** provides **Layer 1** (`system_server` hooks), the root module (`magisk/`) provides the boot-time and system infrastructure required to run **Layers 2, 3, and 4**:
+
+- **Systemless `surfaceflinger` Hook Mount:** Packages `libasrx_sf_hook.so` into `/system/lib64/libasrx_sf_hook.so` so `surfaceflinger`'s Bionic linker namespace allows `dlopen()` on Android 12–16 while keeping the app itself an ordinary uninstallable user app.
+- **Minimal SELinux Policy (`sepolicy.rule`):** Creates a dedicated `asrx_data_file` type for `/data/system/antiscreenrecordx/` (so `surfaceflinger` never receives write access to global `/data/system/*`), allows `system_server` to connect to the root daemon IPC socket, and permits `surfaceflinger` to map/execute `libasrx_sf_hook.so`.
+- **Boot Service & Watchdog Lifecycle (`service.sh`):** Waits for `sys.boot_completed=1`, extracts native binaries (`libantiscreenrecordx.so`, `libasrx_sf_inject.so`) from the installed APK, applies ownership/SELinux labels and `chattr +i` protection to `rules.conf`, writes `systemui_uid.conf`, and supervises `OverlayHostMain` (`asrx_overlay_host`) via `app_process64` with exponential backoff and log rotation.
+- **SurfaceFlinger Hook Injection:** Runs `libasrx_sf_inject.so` on startup to inject `libasrx_sf_hook.so` into the running `surfaceflinger` process.
+- **Opt-In Layer 4 KPM Loader:** Loads `asrx_kpm.kpm` via `ksud`, `apd`, or `kpatch` when `/data/adb/antiscreenrecordx/enable_kpm` is present, guarded by the `kpm_boot_guard` bootloop circuit-breaker (auto-disables KPM on the next boot if a kernel panic occurs before the 15 s stability check completes).
+- **Safe Install & Clean Uninstall (`customize.sh`, `uninstall.sh`):** Enforces `arm64` + Android 11+ (API 30+) during installation; on uninstall, releases KPM kill-protection, unloads `asrx_kpm`, stops `asrx_overlay_host`, removes `chattr +i`, and cleans up `/data/adb/antiscreenrecordx` and `/data/system/antiscreenrecordx`.
+
+---
+
 ## Features
 
 - **Zero-Injection into Target Apps:** All framework hooks live strictly in `system_server` — apps like WhatsApp, banking apps, or Play Integrity checks inside target apps see no injected code.
